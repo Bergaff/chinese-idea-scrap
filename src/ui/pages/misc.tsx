@@ -236,6 +236,8 @@ export interface LlmUsageView {
   totals: { totalUsd: number; monthUsd: number; requests: number; failed: number; promptTokens: number; completionTokens: number };
   prices: { input1m: number; cacheHit1m: number; output1m: number };
   rows: { id: number; created_at: string; purpose: string; model: string; prompt_tokens: number; completion_tokens: number; cost_usd: number; latency_ms: number; ok: number }[];
+  /** false → LLM недоступен (нет LLM_API_KEY / provider=none), всё обходится эвристикой. */
+  configured: boolean;
 }
 
 export const JobsPage: FC<{
@@ -263,6 +265,14 @@ export const JobsPage: FC<{
     {llm && (
       <div class="card">
         <h2>Расходы LLM</h2>
+        {!llm.configured && (
+          <p>
+            <span class="badge bad">LLM выключен</span>{" "}
+            Нет секрета <code>LLM_API_KEY</code> (или <code>LLM_PROVIDER=none</code>): записи обходятся без перевода и
+            анализа, карточки эвристические. Задайте ключ DeepSeek в Settings → Variables and Secrets, затем нажмите
+            «Переобработать записи без LLM».
+          </p>
+        )}
         <p class="muted small">
           Каждый вызов модели записывается с токенами и стоимостью. Цены — USD за 1 млн токенов; сверяйте с прайсом провайдера.
         </p>
@@ -301,6 +311,9 @@ export const JobsPage: FC<{
       </form>
       <form method="post" action="/admin/rematch" class="inline">
         <button class="btn">Обновить сопоставления</button>
+      </form>
+      <form method="post" action="/admin/reprocess-no-llm" class="inline">
+        <button class="btn">🔁 Переобработать записи без LLM</button>
       </form>
     </div>
     <div class="card table-wrap">

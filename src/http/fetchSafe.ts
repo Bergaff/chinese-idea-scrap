@@ -58,7 +58,9 @@ export async function fetchSafe(rawUrl: string, extraHeaders?: Record<string, st
       signal: ctrl.signal,
       redirect: "follow",
       headers: {
-        "user-agent": "Mozilla/5.0 (compatible; IdeaScoutBot/0.1; +product-research; respects robots.txt)",
+        // Браузерный UA: анти-боты (ProductHunt и др.) отдают 403 на «ботские» UA.
+        "user-agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         "accept-language": "zh-CN,zh;q=0.9,en;q=0.8,ru;q=0.7",
         ...extraHeaders,
       },

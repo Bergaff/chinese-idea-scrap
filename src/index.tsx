@@ -515,6 +515,7 @@ app.get("/jobs", async (c) => {
     totals: await getUsageTotals(c.env),
     prices: await getLlmPrices(c.env),
     rows: await listRecentUsage(c.env, 15),
+    configured: llmAvailable(resolveLlmConfig(c.env)),
   };
   return c.render(
     <JobsPage
@@ -609,6 +610,38 @@ app.post("/admin/report", async (c) => {
 app.post("/admin/monthly-report", async (c) => {
   await generateMonthlyReport(c.env);
   return c.redirect("/reports");
+});
+
+app.post("/admin/reprocess-no-llm", async (c) => {
+  // Карточки manual_review, созданные без LLM: удаляем их, записи возвращаем
+  // в очередь — после настройки LLM_API_KEY они пройдут перевод и анализ.
+  const prods = (
+    await c.env.DB.prepare("SELECT id, source_item_id FROM products WHERE status='manual_review' AND source_item_id IS NOT NULL").all<{
+      id: number;
+      source_item_id: number;
+    }>()
+  ).results ?? [];
+  const itemIds = [...new Set(prods.map((p) => Number(p.source_item_id)).filter((n) => Number.isInteger(n)))];
+  if (itemIds.length > 0) {
+    const itemPh = itemIds.join(",");
+    await c.env.DB.prepare(
+      `UPDATE raw_items SET processing_status='new', error_message=NULL WHERE id IN (${itemPh}) AND processing_status='completed'`
+    ).run();
+    await enqueueMany(
+      c.env,
+      itemIds.slice(0, 500).map((id) => ({ type: "process_item" as const, payload: { item_id: id } }))
+    );
+  }
+  const prodIds = prods.map((p) => Number(p.id)).filter((n) => Number.isInteger(n));
+  if (prodIds.length > 0) {
+    const ph = prodIds.join(",");
+    const children = ["matches", "product_sources", "product_features", "translations", "evidence", "scores"];
+    await c.env.DB.batch([
+      ...children.map((t) => c.env.DB.prepare(`DELETE FROM ${t} WHERE product_id IN (${ph})`)),
+      c.env.DB.prepare(`DELETE FROM products WHERE id IN (${ph})`),
+    ]);
+  }
+  return c.redirect("/jobs");
 });
 
 app.post("/admin/llm-prices", async (c) => {

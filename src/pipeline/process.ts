@@ -6,8 +6,8 @@ import { fetchSafe } from "../http/fetchSafe";
 import { resolveLlmConfig, llmAvailable, chatJsonValidated, buildAnalysisMessages, buildTranslationMessages, asAnalysisResult, asTranslationResult, ANALYSIS_SCHEMA, TRANSLATION_SCHEMA } from "./llm";
 import { safeJsonParse, domainOf } from "./normalize";
 import { matchProductToProjects, parseProject, type ProductForMatch } from "./match";
-import { enqueue, logError } from "../queue/jobs";
-import { recalcScoresForProduct } from "./scoring_db";
+import { logError } from "../queue/jobs";
+import { recalcScoresForProduct, rematchAll } from "./scoring_db";
 
 const MAX_EVIDENCE_FETCH = 3;
 
@@ -47,6 +47,9 @@ export async function processItem(env: Env, itemId: number): Promise<{ ok: boole
     // --- LLM: перевод ключевых фрагментов + структурный анализ ---
     const cfg = resolveLlmConfig(env);
     const llmOn = llmAvailable(cfg);
+    // Слабый контент (страница не загрузилась, остались только заголовок+ссылка)
+    // в LLM не отправляем: мусор на входе — это деньги на выходе без пользы.
+    const runLlm = llmOn && text.length >= 200;
     const pendingTranslations: ReturnType<typeof asTranslationResult>[] = [];
     let analysis: AnalysisResult = asAnalysisResult({
       product_name: item.title_original,
@@ -72,7 +75,7 @@ export async function processItem(env: Env, itemId: number): Promise<{ ok: boole
       adaptation_est_days: undefined,
     });
 
-    if (llmOn) {
+    if (runLlm) {
       try {
         const sel = selectFragmentsForLlm(fragments);
         // Перевод значимых фрагментов (до 4 фрагментов, чтобы уложиться в лимиты).
@@ -96,6 +99,19 @@ export async function processItem(env: Env, itemId: number): Promise<{ ok: boole
     } else {
       await setStatus(env, itemId, "manual_review");
       // Продолжаем: создаём эвристическую карточку со статусом manual_review.
+      if (!llmOn) {
+        await warnOnce(
+          env,
+          "__warnLlmOff",
+          "LLM не настроен (нет секрета LLM_API_KEY или LLM_PROVIDER=none): записи обрабатываются без перевода и анализа, карточки — эвристические (manual_review). Задайте ключ DeepSeek и нажмите «Переобработать записи без LLM»."
+        );
+      } else {
+        await warnOnce(
+          env,
+          "__warnWeakContent",
+          `Запись #${itemId}: контент слишком короткий для LLM (страница не загрузилась или текст <200 символов) — перевод/анализ пропущены.`
+        );
+      }
     }
 
     // --- Создание/объединение карточки продукта ---
@@ -116,8 +132,10 @@ export async function processItem(env: Env, itemId: number): Promise<{ ok: boole
     await recalcScoresForProduct(env, productId);
 
     // --- Сопоставление с проектами пользователя ---
+    // Инлайн (без очереди): rematchAll сам читает проекты и пишет matches —
+    // раньше каждый элемент ставил задачу rematch_all и забивал журнал очереди.
     await env.DB.prepare("DELETE FROM matches WHERE product_id=? AND engine='heuristic'").bind(productId).run();
-    await enqueue(env, "rematch_all", { product_id: productId });
+    await rematchAll(env, productId);
 
     return { ok: true, message: "обработано", productId };
   } catch (e) {
@@ -130,6 +148,14 @@ export async function processItem(env: Env, itemId: number): Promise<{ ok: boole
 
 async function setStatus(env: Env, itemId: number, status: string): Promise<void> {
   await env.DB.prepare("UPDATE raw_items SET processing_status=? WHERE id=?").bind(status, itemId).run();
+}
+
+/** Предупреждение один раз на изолят — чтобы журнал не забивался повторами на каждую запись. */
+async function warnOnce(env: Env, key: "__warnLlmOff" | "__warnWeakContent", message: string): Promise<void> {
+  const g = globalThis as typeof globalThis & { __warnLlmOff?: boolean; __warnWeakContent?: boolean };
+  if (g[key]) return;
+  g[key] = true;
+  await logError(env, message, { level: "warning" });
 }
 
 async function upsertProduct(env: Env, item: RawItemRow, analysis: ReturnType<typeof asAnalysisResult>, meta: Record<string, unknown>): Promise<number> {
