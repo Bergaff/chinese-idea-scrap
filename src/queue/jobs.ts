@@ -28,6 +28,12 @@ export async function enqueueMany(env: Env, jobs: { type: JobType; payload: Reco
 
 export async function claimJobs(env: Env, limit: number): Promise<JobRow[]> {
   const now = new Date().toISOString().replace("T", " ").slice(0, 19);
+  // Возврат зависших running (обрыв запроса, деплой, убитый изолят):
+  // старше 10 минут → обратно в retry, чтобы очередь не заклинила.
+  const staleBefore = new Date(Date.now() - 10 * 60_000).toISOString().replace("T", " ").slice(0, 19);
+  await env.DB.prepare("UPDATE jobs SET status='retry', run_after=?, updated_at=? WHERE status='running' AND updated_at < ?")
+    .bind(now, now, staleBefore)
+    .run();
   const pending = await env.DB.prepare(
     "SELECT * FROM jobs WHERE status IN ('pending','retry') AND run_after <= ? ORDER BY id LIMIT ?"
   )

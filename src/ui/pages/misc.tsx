@@ -294,7 +294,7 @@ export const JobsPage: FC<{
     )}
     <div class="toolbar card">
       <form method="post" action="/admin/queue/run" class="inline">
-        <button class="btn primary">⚙ Обработать батч (10 задач)</button>
+        <button class="btn primary">⚙ Обработать очередь (до 200 задач)</button>
       </form>
       <form method="post" action="/admin/rescore" class="inline">
         <button class="btn">Пересчитать оценки</button>

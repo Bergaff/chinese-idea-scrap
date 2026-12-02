@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import type { Env } from "./types";
 import { authEnabled, createSession, destroySession } from "./auth";
 import { enqueue, enqueueMany, logError } from "./queue/jobs";
-import { runQueueBatch, addManualUrl } from "./queue/runner";
+import { runQueueBatch, drainQueue, addManualUrl } from "./queue/runner";
 import { recalcAllScores, rematchAll, refreshEvidenceForProduct } from "./pipeline/scoring_db";
 import { generateWeeklyReport, gatherStats } from "./report/weekly";
 import { generateMonthlyReport } from "./report/monthly";
@@ -585,7 +585,7 @@ app.post("/admin/collect", async (c) => {
 });
 
 app.post("/admin/queue/run", async (c) => {
-  const batch = await runQueueBatch(c.env, 10);
+  await drainQueue(c.env, 200, 20_000);
   return c.redirect("/jobs");
 });
 
@@ -700,7 +700,14 @@ async function scheduledCron(env: Env, cron: string): Promise<void> {
   if (cron === "0 4 1 * *") {
     // Ежемесячно (1-е число): отчёт по динамике категорий.
     await enqueue(env, "monthly_report", {});
-  } else if (cron !== "0 4 * * 1") {
+  } else if (cron === "0 4 * * 1") {
+    // Еженедельная обработка: обновление метрик → пересчёт → сопоставление → отчёт.
+    const products = (await env.DB.prepare("SELECT id FROM products WHERE status != 'rejected'").all<{ id: number }>()).results ?? [];
+    await enqueueMany(env, products.map((p) => ({ type: "refresh_evidence" as const, payload: { product_id: p.id } })));
+    await enqueue(env, "rescore_all", {});
+    await enqueue(env, "rematch_all", {});
+    await enqueue(env, "weekly_report", {});
+  } else if (cron === "0 3 * * *") {
     // Ежедневный сбор (одно окно раз в сутки): все daily-источники + weekly-источники,
     // у которых прошла неделя с последнего успешного сбора.
     const sources = (
@@ -721,19 +728,10 @@ async function scheduledCron(env: Env, cron: string): Promise<void> {
     // Повтор обработки зависших записей.
     const stale = (await env.DB.prepare("SELECT id FROM raw_items WHERE processing_status IN ('new','failed') AND is_duplicate=0 LIMIT 20").all<{ id: number }>()).results ?? [];
     await enqueueMany(env, stale.map((s) => ({ type: "process_item" as const, payload: { item_id: s.id } })));
-  } else {
-    // Еженедельная обработка: обновление метрик → пересчёт → сопоставление → отчёт.
-    const products = (await env.DB.prepare("SELECT id FROM products WHERE status != 'rejected'").all<{ id: number }>()).results ?? [];
-    await enqueueMany(env, products.map((p) => ({ type: "refresh_evidence" as const, payload: { product_id: p.id } })));
-    await enqueue(env, "rescore_all", {});
-    await enqueue(env, "rematch_all", {});
-    await enqueue(env, "weekly_report", {});
   }
-  // Отработка очереди: до 200 задач за запуск (батчи по 10).
-  for (let i = 0; i < 20; i++) {
-    const summary = await runQueueBatch(env, 10);
-    if (summary.processed === 0) break;
-  }
+  // Отработка очереди на любом cron (дренажный "*/10 * * * *" чистит её
+  // каждые 10 минут без ручных кликов): до 200 задач с лимитом по времени.
+  await drainQueue(env, 200, 60_000);
 }
 
 export default {

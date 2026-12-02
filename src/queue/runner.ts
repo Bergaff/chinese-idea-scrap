@@ -85,6 +85,23 @@ export async function runQueueBatch(env: Env, max = 10): Promise<RunSummary> {
   return summary;
 }
 
+/** Отработать очередь циклом: до `maxJobs` задач с ограничением по времени
+ * (защита от обрыва запроса; зависшие running вернёт claimJobs). */
+export async function drainQueue(env: Env, maxJobs = 200, wallBudgetMs = 30_000): Promise<RunSummary> {
+  const total: RunSummary = { processed: 0, completed: 0, retried: 0, failed: 0, details: [] };
+  const deadline = Date.now() + wallBudgetMs;
+  while (total.processed < maxJobs && Date.now() < deadline) {
+    const s = await runQueueBatch(env, Math.min(10, maxJobs - total.processed));
+    total.processed += s.processed;
+    total.completed += s.completed;
+    total.retried += s.retried;
+    total.failed += s.failed;
+    total.details.push(...s.details);
+    if (s.processed === 0) break;
+  }
+  return total;
+}
+
 /** Добавить URL вручную (раздел 11 ТЗ «ручные операции»). Записывает запись и ставит в очередь. */
 export async function addManualUrl(
   env: Env,
