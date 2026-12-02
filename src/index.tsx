@@ -17,9 +17,52 @@ import type { ProductRow, ScoresRow, UserProjectRow } from "./types";
 import { DashboardPage } from "./ui/pages/dashboard";
 import { ProductsListPage, ProductCardPage } from "./ui/pages/products";
 import { ProjectsPage, SourcesPage, InsightsPage, ReportsPage, JobsPage, LoginPage, AddUrlPage } from "./ui/pages/misc";
+import schemaFullSql from "../db/schema-full.sql";
+import sourcesSeedSql from "../db/sources-seed.sql";
 
 type AppEnv = { Bindings: Env; Variables: { authWarning?: boolean } };
 const app = new Hono<AppEnv>();
+
+// ---------- Автоустановка схемы (деплой без ручных SQL в консоли) ----------
+// Один раз на изолят: если таблиц нет — накатываем DDL (IF NOT EXISTS),
+// затем при пустом реестре — 26 источников. Ручной путь: db/schema-full.sql
+// и db/sources-seed.sql в D1 SQL Console.
+async function ensureDatabase(db: D1Database): Promise<void> {
+  const g = globalThis as typeof globalThis & { __chineseIdeaDbReady?: boolean };
+  if (g.__chineseIdeaDbReady) return;
+  try {
+    // Ловим и полное отсутствие схемы, и частичное (например, только sources).
+    await db.prepare("SELECT id FROM llm_usage LIMIT 1").first();
+    await db.prepare("SELECT id FROM sources LIMIT 1").first();
+  } catch {
+    try {
+      await db.exec(schemaFullSql); // IF NOT EXISTS — долечивает частичное состояние
+    } catch (err) {
+      console.error("[ensureDatabase] schema exec failed:", err);
+      throw err;
+    }
+  }
+  const sources = await db.prepare("SELECT COUNT(*) c FROM sources").first<{ c: number }>();
+  if ((sources?.c ?? 0) === 0) {
+    try {
+      await db.exec(sourcesSeedSql);
+    } catch (err) {
+      console.error("[ensureDatabase] sources exec failed:", err);
+      throw err;
+    }
+  }
+  g.__chineseIdeaDbReady = true;
+}
+
+app.use("*", async (c, next) => {
+  try {
+    await ensureDatabase(c.env.DB);
+  } catch (err) {
+    // Страницы не блокируем — их собственные ошибки честнее.
+    console.error("[ensureDatabase] skipped:", err);
+  }
+  await next();
+});
 
 // ---------- Auth ----------
 app.use("*", async (c, next) => {
@@ -696,6 +739,7 @@ async function scheduledCron(env: Env, cron: string): Promise<void> {
 export default {
   fetch: app.fetch,
   async scheduled(event: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await ensureDatabase(env.DB);
     await scheduledCron(env, event.cron);
   },
 } satisfies ExportedHandler<Env>;

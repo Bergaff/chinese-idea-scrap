@@ -14,6 +14,7 @@ DROP TABLE IF EXISTS jobs;
 DROP TABLE IF EXISTS error_log;
 DROP TABLE IF EXISTS weekly_reports;
 DROP TABLE IF EXISTS monthly_reports;
+DROP TABLE IF EXISTS llm_usage;
 DROP TABLE IF EXISTS sources;
 DROP TABLE IF EXISTS settings;
 PRAGMA foreign_keys = ON;

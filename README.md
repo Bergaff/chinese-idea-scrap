@@ -104,7 +104,7 @@ npm run deploy
 
 ### Вариант только через веб-интерфейс Cloudflare (без CLI)
 
-1. **Схема базы** — Dashboard → **D1** → база `chinese-idea-scrap` → вкладка **Console** → вставить содержимое [`db/schema-remote.sql`](db/schema-remote.sql) → Execute. Файл объединяет все три миграции, идемпотентен (повторный запуск безопасен). Опционально тем же способом — `db/seed.sql` (демо-данные; если консоль не примет объём — пропустите, система работает и без них).
+1. **Схема базы — ставится автоматически.** При первом обращении воркер сам накатывает DDL (`db/schema-full.sql`, все миграции, `IF NOT EXISTS`) и при пустом реестре — 26 источников (`db/sources-seed.sql`): ничего вставлять не нужно. Ручной запасной путь (если зайдёте в D1 → Console): вставить **по очереди** содержимое `db/schema-full.sql`, затем `db/sources-seed.sql` — файлы без комментариев, по ~8 КБ, копируйте **из raw-файла** (Raw на GitHub), не из README/предпросмотра — форматирование ломает SQL (в ошибке `incomplete input` виноват именно это). Демо-данные продуктов (`db/seed.sql`, ~190 КБ) в консоль, как правило, не влезают — можно не грузить, данные придут реальные.
 2. **Хранилище** — **R2** → Create bucket → имя ровно `chinese-idea-scrap-raw` (как в `wrangler.jsonc`).
 3. **Код воркера** — **Workers & Pages** → Create → **Import a repository** → подключить GitHub → репозиторий `Bergaff/chinese-idea-scrap`, ветка `arena/8e666aec-chinese-idea-scrap`:
    - Build command: `npm ci`, Deploy command: оставить по умолчанию (`wrangler deploy`), директория — пусто;
