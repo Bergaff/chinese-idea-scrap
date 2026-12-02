@@ -735,6 +735,23 @@ const monthlyStats = {
 };
 out.push(`INSERT OR IGNORE INTO monthly_reports (id, period_start, period_end, html, stats_json) VALUES (1, ${q(daysAgo(30))}, ${q(daysAgo(0))}, ${q(monthlyHtml)}, ${j(monthlyStats)});`);
 
+// Учёт расходов LLM (пример: deepseek-chat, цены 0.27 / 0.07 / 1.10 за 1M)
+const usage = [
+  ["analysis", 1840, 720, 0, 0.001292, 1, 8420],
+  ["translation", 420, 180, 0, 0.000311, 1, 2140],
+  ["translation", 435, 175, 0, 0.000306, 1, 1980],
+  ["analysis", 2100, 810, 640, 0.001413, 1, 9310],
+  ["translation", 460, 190, 0, 0.000331, 1, 2260],
+  ["analysis", 0, 0, 0, 0, 0, 15000],
+  ["translation", 410, 165, 0, 0.000294, 1, 1890],
+  ["analysis", 1950, 760, 0, 0.001357, 1, 8050],
+];
+usage.forEach((u, i) => {
+  out.push(
+    `INSERT OR IGNORE INTO llm_usage (id, created_at, purpose, provider, model, prompt_tokens, completion_tokens, cache_hit_tokens, cost_usd, latency_ms, ok) VALUES (${i + 1}, ${q(daysAgo(i % 6))}, '${u[0]}', 'openai_compatible', 'deepseek-chat', ${u[1]}, ${u[2]}, ${u[3]}, ${u[4]}, ${u[6]}, ${u[5]});`
+  );
+});
+
 out.push("COMMIT;");
 out.push("PRAGMA foreign_keys = ON;");
 

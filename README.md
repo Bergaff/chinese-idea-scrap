@@ -37,9 +37,9 @@ npm run db:reset            # drop → migrate → seed
 |---|---|
 | `ADMIN_PASSWORD` | Пароль панели. Не задан — панель открыта (только разработка!). |
 | `AUTH_SECRET` | Секрет подписи cookie-сессий (HMAC-SHA256). |
-| `LLM_PROVIDER` | `workers_ai` \| `openai_compatible` \| `none` |
-| `LLM_MODEL` | Модель: `@cf/moonshotai/kimi-k2-instruct` и т.п. |
-| `LLM_BASE_URL`, `LLM_API_KEY` | Для `openai_compatible`. |
+| `LLM_PROVIDER` | `openai_compatible` (DeepSeek, дефолт) \| `workers_ai` \| `none` |
+| `LLM_MODEL` | Модель: `deepseek-chat` (дефолт) и т.п. |
+| `LLM_BASE_URL`, `LLM_API_KEY` | URL и ключ API — для `openai_compatible` (DeepSeek: `https://api.deepseek.com`). |
 | `GITHUB_TOKEN` | Опционально: повышает лимиты GitHub Search API. |
 
 Без LLM (`none` или недоступный API) система работает: карточки создаются эвристически и помечаются `manual_review` для ручной проверки.
@@ -110,13 +110,24 @@ npm run deploy
 |---|---|---|---|
 | `ADMIN_PASSWORD` | secret | пароль входа в панель | **да** (иначе панель открыта всем) |
 | `AUTH_SECRET` | secret | случайная строка ≥32 символов (`openssl rand -hex 32`) | **да** |
-| `LLM_PROVIDER` | var (в конфиге) | `workers_ai` (или `openai_compatible` / `none`) | нет — уже в `wrangler.jsonc` |
-| `LLM_MODEL` | var (в конфиге) | `@cf/moonshotai/kimi-k2-instruct` | нет — уже в `wrangler.jsonc` |
-| `LLM_BASE_URL` | secret | URL внешнего API — только при `LLM_PROVIDER=openai_compatible` | при внешней LLM |
-| `LLM_API_KEY` | secret | ключ внешнего API — только при `LLM_PROVIDER=openai_compatible` | при внешней LLM |
+| `LLM_PROVIDER` | var (в конфиге) | `openai_compatible` (DeepSeek) | нет — уже в `wrangler.jsonc` |
+| `LLM_BASE_URL` | var (в конфиге) | `https://api.deepseek.com` | нет — уже в `wrangler.jsonc` |
+| `LLM_MODEL` | var (в конфиге) | `deepseek-chat` | нет — уже в `wrangler.jsonc` |
+| `LLM_API_KEY` | **secret** | ключ DeepSeek (`sk-…`) — именно как Secret, не как обычная переменная | **да** для LLM |
 | `GITHUB_TOKEN` | secret | `ghp_…` / fine-grained token; снимает HTTP 403 лимитов поиска | рекомендуется |
 
 Тестовые данные в прод не загружаются: `db/seed.sql` применяется только к локальной базе (или явно через `wrangler d1 execute DB --remote --file db/seed.sql`).
+
+### Учёт расходов LLM
+
+Каждый вызов модели записывается в таблицу `llm_usage`: назначение (перевод/анализ), токены входа/выхода, кеш DeepSeek, задержка, статус и **стоимость в USD**. Считается как:
+
+```
+стоимость = (вход − кеш) / 1M × цена_входа + кеш / 1M × цена_кеша + выход / 1M × цена_выхода
+```
+
+- Итоги — на главной (расходы за 30 дней) и на странице **«Задачи и журнал»** (всего, за 30 дней, токены, последние запросы).
+- Цены (USD за 1M токенов) правятся прямо на странице «Задачи и журнал»; дефолты `0.27 / 0.07 / 1.10` — для `deepseek-chat`, **сверяйте с прайсом провайдера**.
 
 ## Структура проекта
 

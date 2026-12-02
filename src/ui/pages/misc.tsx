@@ -232,14 +232,66 @@ export interface JobView {
 }
 export interface ErrorView { id: number; source: string | null; level: string; message: string; created_at: string }
 
-export const JobsPage: FC<{ jobs: JobView[]; errors: ErrorView[]; queueInfo: { pending: number; retry: number; running: number }; authWarning?: boolean }> = ({ jobs, errors, queueInfo, authWarning }) => (
+export interface LlmUsageView {
+  totals: { totalUsd: number; monthUsd: number; requests: number; failed: number; promptTokens: number; completionTokens: number };
+  prices: { input1m: number; cacheHit1m: number; output1m: number };
+  rows: { id: number; created_at: string; purpose: string; model: string; prompt_tokens: number; completion_tokens: number; cost_usd: number; latency_ms: number; ok: number }[];
+}
+
+export const JobsPage: FC<{
+  jobs: JobView[];
+  errors: ErrorView[];
+  queueInfo: { pending: number; retry: number; running: number };
+  llm?: LlmUsageView;
+  authWarning?: boolean;
+}> = ({ jobs, errors, queueInfo, llm, authWarning }) => (
   <Layout title="Задачи и журнал" active="jobs" authWarning={authWarning}>
     <h1>Очередь задач и журнал ошибок</h1>
     <div class="kpis">
       <div class="kpi"><span>pending</span><b>{queueInfo.pending}</b></div>
       <div class="kpi"><span>retry (ждут повторной попытки)</span><b>{queueInfo.retry}</b></div>
       <div class="kpi"><span>running</span><b>{queueInfo.running}</b></div>
+      {llm && (
+        <>
+          <div class="kpi"><span>расходы LLM всего</span><b>${llm.totals.totalUsd.toFixed(4)}</b></div>
+          <div class="kpi"><span>за 30 дней</span><b>${llm.totals.monthUsd.toFixed(4)}</b></div>
+          <div class="kpi"><span>запросов / ошибок</span><b>{llm.totals.requests}/{llm.totals.failed}</b></div>
+          <div class="kpi"><span>токены (вход/выход)</span><b>{llm.totals.promptTokens}/{llm.totals.completionTokens}</b></div>
+        </>
+      )}
     </div>
+    {llm && (
+      <div class="card">
+        <h2>Расходы LLM</h2>
+        <p class="muted small">
+          Каждый вызов модели записывается с токенами и стоимостью. Цены — USD за 1 млн токенов; сверяйте с прайсом провайдера.
+        </p>
+        <form method="post" action="/admin/llm-prices" class="form-grid">
+          <label>Вход, $/1M <input type="number" name="input1m" step="0.01" min="0" value={llm.prices.input1m} /></label>
+          <label>Вход из кеша, $/1M <input type="number" name="cacheHit1m" step="0.01" min="0" value={llm.prices.cacheHit1m} /></label>
+          <label>Выход, $/1M <input type="number" name="output1m" step="0.01" min="0" value={llm.prices.output1m} /></label>
+          <button class="btn">Сохранить цены</button>
+        </form>
+        <div class="table-wrap">
+          <table>
+            <tr><th>Время</th><th>Назначение</th><th>Модель</th><th>Вход</th><th>Выход</th><th>$</th><th>Задержка</th><th></th></tr>
+            {llm.rows.map((r) => (
+              <tr key={r.id}>
+                <td class="muted">{r.created_at}</td>
+                <td>{r.purpose || "—"}</td>
+                <td class="small">{r.model}</td>
+                <td>{r.prompt_tokens}</td>
+                <td>{r.completion_tokens}</td>
+                <td><b>{r.cost_usd.toFixed(6)}</b></td>
+                <td class="muted">{r.latency_ms} мс</td>
+                <td>{r.ok ? <span class="badge ok">ok</span> : <span class="badge bad">ошибка</span>}</td>
+              </tr>
+            ))}
+            {llm.rows.length === 0 && <tr><td colspan={8} class="muted">запросов ещё не было</td></tr>}
+          </table>
+        </div>
+      </div>
+    )}
     <div class="toolbar card">
       <form method="post" action="/admin/queue/run" class="inline">
         <button class="btn primary">⚙ Обработать батч (10 задач)</button>

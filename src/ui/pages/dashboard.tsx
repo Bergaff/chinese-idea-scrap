@@ -34,6 +34,7 @@ export interface DashboardProps {
     sourceErrors: number;
     sources: number;
     activeSources: number;
+    llmSpendUsd: number;
   };
   newProducts: DashProduct[];
   topProducts: DashProduct[];
@@ -66,6 +67,7 @@ export const DashboardPage: FC<DashboardProps> = ({ counts, newProducts, topProd
       <div class="kpi"><span>неудачных задач</span><b class={counts.failedJobs > 0 ? "warn" : ""}>{counts.failedJobs}</b></div>
       <div class="kpi"><span>источники</span><b>{counts.activeSources}/{counts.sources}</b></div>
       <div class="kpi"><span>ошибки источников</span><b class={counts.sourceErrors > 0 ? "warn" : ""}>{counts.sourceErrors}</b></div>
+      <div class="kpi"><span>расходы LLM за 30 дней</span><b>${counts.llmSpendUsd.toFixed(4)}</b></div>
     </div>
 
     <div class="toolbar card">

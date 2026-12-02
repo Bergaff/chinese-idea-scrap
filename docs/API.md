@@ -52,6 +52,7 @@
 | `/admin/rematch` | — | Повторить сопоставление со всеми проектами (`rematch_all`) |
 | `/admin/report` | — | Сгенерировать еженедельный отчёт (`weekly_report`) |
 | `/admin/monthly-report` | — | Сгенерировать ежемесячный отчёт (`monthly_report`, cron `0 4 1 * *`) |
+| `/admin/llm-prices` | `input1m`, `cacheHit1m`, `output1m` (USD за 1M токенов) | Обновить цены LLM для учёта расходов (settings) |
 | `/admin/retry-failed` | — | Вернуть failed-задачи в `retry` |
 
 ## Экспорт (GET)

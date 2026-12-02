@@ -8,6 +8,7 @@ import { runQueueBatch, addManualUrl } from "./queue/runner";
 import { recalcAllScores, rematchAll, refreshEvidenceForProduct } from "./pipeline/scoring_db";
 import { generateWeeklyReport, gatherStats } from "./report/weekly";
 import { generateMonthlyReport } from "./report/monthly";
+import { getUsageTotals, listRecentUsage, getLlmPrices, setLlmPrices } from "./pipeline/usage";
 import { bubbleChart, barChart, donutChart, lineChart, flowChart, chainsFromRows } from "./ui/charts";
 import { productToCard, productsToCsv, productsToMarkdown, productToMarkdown, reportHtmlToMarkdown } from "./export/exporters";
 import { safeJsonParse } from "./pipeline/normalize";
@@ -47,6 +48,8 @@ app.get("/", async (c) => {
     sourceErrors: (await db.prepare("SELECT COUNT(*) c FROM sources WHERE status='error'").first<{ c: number }>())?.c ?? 0,
     sources: (await db.prepare("SELECT COUNT(*) c FROM sources").first<{ c: number }>())?.c ?? 0,
     activeSources: (await db.prepare("SELECT COUNT(*) c FROM sources WHERE status='active'").first<{ c: number }>())?.c ?? 0,
+    llmSpendUsd:
+      (await db.prepare("SELECT COALESCE(SUM(cost_usd),0) c FROM llm_usage WHERE created_at > datetime('now','-30 days')").first<{ c: number }>())?.c ?? 0,
   };
   const mapProduct = (raw: unknown) => {
     const r = raw as Record<string, unknown>;
@@ -465,11 +468,17 @@ app.get("/jobs", async (c) => {
     retry: (await q("SELECT COUNT(*) c FROM jobs WHERE status='retry'"))?.c ?? 0,
     running: (await q("SELECT COUNT(*) c FROM jobs WHERE status='running'"))?.c ?? 0,
   };
+  const llm = {
+    totals: await getUsageTotals(c.env),
+    prices: await getLlmPrices(c.env),
+    rows: await listRecentUsage(c.env, 15),
+  };
   return c.render(
     <JobsPage
       jobs={jobs as never}
       errors={errors as never}
       queueInfo={queueInfo}
+      llm={llm}
       authWarning={warn(c)}
     />
   );
@@ -557,6 +566,20 @@ app.post("/admin/report", async (c) => {
 app.post("/admin/monthly-report", async (c) => {
   await generateMonthlyReport(c.env);
   return c.redirect("/reports");
+});
+
+app.post("/admin/llm-prices", async (c) => {
+  const body = await c.req.parseBody();
+  const num = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  await setLlmPrices(c.env, {
+    input1m: num(body.input1m),
+    cacheHit1m: num(body.cacheHit1m),
+    output1m: num(body.output1m),
+  });
+  return c.redirect("/jobs");
 });
 
 app.post("/admin/retry-failed", async (c) => {

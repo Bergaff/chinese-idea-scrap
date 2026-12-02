@@ -78,13 +78,13 @@ export async function processItem(env: Env, itemId: number): Promise<{ ok: boole
         // Перевод значимых фрагментов (до 4 фрагментов, чтобы уложиться в лимиты).
         for (const frag of sel.slice(0, 4)) {
           try {
-            const tr = await chatJsonValidated(env, cfg, buildTranslationMessages(frag.text, item.title_original), TRANSLATION_SCHEMA);
+            const tr = await chatJsonValidated(env, cfg, buildTranslationMessages(frag.text, item.title_original), TRANSLATION_SCHEMA, { purpose: "translation" });
             pendingTranslations.push(asTranslationResult(tr.data, frag.text));
           } catch (e) {
             await logError(env, `Перевод фрагмента записи #${itemId} не удался: ${String(e).slice(0, 200)}`, { level: "warning" });
           }
         }
-        const analysisRes = await chatJsonValidated(env, cfg, buildAnalysisMessages(item.title_original, sel), ANALYSIS_SCHEMA, { maxTokens: 4000 });
+        const analysisRes = await chatJsonValidated(env, cfg, buildAnalysisMessages(item.title_original, sel), ANALYSIS_SCHEMA, { maxTokens: 4000, purpose: "analysis" });
         analysis = asAnalysisResult(analysisRes.data);
       } catch (e) {
         // После двух неудач — manual_review (раздел 13 ТЗ).

@@ -2,6 +2,7 @@
 // перевод фрагментов и структурный анализ.
 
 import type { AnalysisResult, Env, TranslationResult } from "../types";
+import { recordLlmUsage } from "./usage";
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
@@ -35,27 +36,50 @@ export async function chatJson(
   env: Env,
   cfg: LlmConfig,
   messages: ChatMessage[],
-  opts?: { maxTokens?: number; temperature?: number; timeoutMs?: number }
+  opts?: { maxTokens?: number; temperature?: number; timeoutMs?: number; purpose?: string }
 ): Promise<string> {
   const timeoutMs = opts?.timeoutMs ?? 90_000;
   const maxTokens = opts?.maxTokens ?? 3000;
   const temperature = opts?.temperature ?? 0.2;
+  const purpose = opts?.purpose ?? "";
 
   if (cfg.provider === "workers_ai") {
     if (!env.AI) throw new Error("AI binding недоступен");
-    const res = (await env.AI.run(cfg.model, {
-      messages,
-      max_tokens: maxTokens,
-      temperature,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any)) as { response?: string };
-    if (!res?.response) throw new Error("Workers AI вернул пустой ответ");
-    return res.response;
+    const t0 = Date.now();
+    let usage = { prompt: 0, completion: 0, hit: 0 };
+    let ok = false;
+    try {
+      const res = (await env.AI.run(cfg.model, {
+        messages,
+        max_tokens: maxTokens,
+        temperature,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any)) as { response?: string; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+      if (!res?.response) throw new Error("Workers AI вернул пустой ответ");
+      usage = { prompt: res.usage?.prompt_tokens ?? 0, completion: res.usage?.completion_tokens ?? 0, hit: 0 };
+      ok = true;
+      return res.response;
+    } finally {
+      // Учёт расходов: одна запись на вызов, не ломает конвейер при сбое учёта.
+      await recordLlmUsage(env, {
+        purpose,
+        provider: "workers_ai",
+        model: cfg.model,
+        promptTokens: usage.prompt,
+        completionTokens: usage.completion,
+        cacheHitTokens: usage.hit,
+        latencyMs: Date.now() - t0,
+        ok,
+      });
+    }
   }
   if (cfg.provider === "openai_compatible") {
     if (!cfg.baseUrl || !cfg.apiKey) throw new Error("LLM_BASE_URL / LLM_API_KEY не заданы");
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    const t0 = Date.now();
+    let usage = { prompt: 0, completion: 0, hit: 0 };
+    let ok = false;
     try {
       const r = await fetch(`${cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
         method: "POST",
@@ -64,12 +88,31 @@ export async function chatJson(
         signal: ctrl.signal,
       });
       if (!r.ok) throw new Error(`LLM HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`);
-      const data = (await r.json()) as { choices?: { message?: { content?: string } }[] };
+      const data = (await r.json()) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_cache_hit_tokens?: number };
+      };
       const content = data.choices?.[0]?.message?.content;
       if (!content) throw new Error("LLM вернул пустой ответ");
+      usage = {
+        prompt: data.usage?.prompt_tokens ?? 0,
+        completion: data.usage?.completion_tokens ?? 0,
+        hit: data.usage?.prompt_cache_hit_tokens ?? 0,
+      };
+      ok = true;
       return content;
     } finally {
       clearTimeout(t);
+      await recordLlmUsage(env, {
+        purpose,
+        provider: cfg.provider,
+        model: cfg.model,
+        promptTokens: usage.prompt,
+        completionTokens: usage.completion,
+        cacheHitTokens: usage.hit,
+        latencyMs: Date.now() - t0,
+        ok,
+      });
     }
   }
   throw new Error("LLM отключён (LLM_PROVIDER=none)");
@@ -182,7 +225,7 @@ export async function chatJsonValidated(
   cfg: LlmConfig,
   messages: ChatMessage[],
   schema: JsonSchema,
-  opts?: { maxTokens?: number; maxRetries?: number }
+  opts?: { maxTokens?: number; maxRetries?: number; purpose?: string }
 ): Promise<{ data: Record<string, unknown>; attempts: number }> {
   const maxRetries = opts?.maxRetries ?? 2;
   let lastErrors: string[] = [];
@@ -198,7 +241,7 @@ export async function chatJsonValidated(
         : [];
     let raw: string;
     try {
-      raw = await chatJson(env, cfg, [...messages, ...extra], { maxTokens: opts?.maxTokens });
+      raw = await chatJson(env, cfg, [...messages, ...extra], { maxTokens: opts?.maxTokens, purpose: opts?.purpose });
     } catch (e) {
       // Транспортная ошибка (таймаут/сеть) — считаем попыткой.
       lastErrors = [String(e).slice(0, 300)];
