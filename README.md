@@ -102,6 +102,18 @@ wrangler secret put GITHUB_TOKEN              # опционально: лими
 npm run deploy
 ```
 
+### Вариант только через веб-интерфейс Cloudflare (без CLI)
+
+1. **Схема базы** — Dashboard → **D1** → база `chinese-idea-scrap` → вкладка **Console** → вставить содержимое [`db/schema-remote.sql`](db/schema-remote.sql) → Execute. Файл объединяет все три миграции, идемпотентен (повторный запуск безопасен). Опционально тем же способом — `db/seed.sql` (демо-данные; если консоль не примет объём — пропустите, система работает и без них).
+2. **Хранилище** — **R2** → Create bucket → имя ровно `chinese-idea-scrap-raw` (как в `wrangler.jsonc`).
+3. **Код воркера** — **Workers & Pages** → Create → **Import a repository** → подключить GitHub → репозиторий `Bergaff/chinese-idea-scrap`, ветка `arena/8e666aec-chinese-idea-scrap`:
+   - Build command: `npm ci`, Deploy command: оставить по умолчанию (`wrangler deploy`), директория — пусто;
+   - привязки (D1, R2, AI, ASSETS) и cron-расписание подтянутся из `wrangler.jsonc` автоматически;
+   - дальше **каждый git push в ветку = автодеплой**, CLI больше не нужен.
+   - Примечание: встроенный редактор кода в дашборде не подходит — проект на TypeScript с npm-зависимостями; GitHub-интеграция Deployments — единственный полностью-веб путь.
+4. **Секреты** — **Workers & Pages → воркер → Settings → Variables and Secrets**: `ADMIN_PASSWORD`, `AUTH_SECRET`, `LLM_API_KEY` (ключ DeepSeek), опционально `GITHUB_TOKEN`. Не-секреты (`LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL`) уже в `wrangler.jsonc` и уедут с деплоем.
+5. **Проверка** — открыть URL воркера (`*.workers.dev`), раздел «Задачи и журнал» → блок «Расходы LLM».
+
 ### Переменные на Cloudflare
 
 Задаются в Dashboard: **Workers & Pages → ваш воркер → Settings → Variables and Secrets** (или `wrangler secret put <ИМЯ>`). Не-секреты уже зашиты в `wrangler.jsonc` (`vars`).
