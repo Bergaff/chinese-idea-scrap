@@ -1,1 +1,146 @@
-# chinese-idea-scrap
+# Разведка китайских микропроектов (chinese-idea-scrap)
+
+Система автоматизированной продуктовой разведки: собирает сигналы о китайских микросервисах, SaaS, AI-инструментах, расширениях, мобильных приложениях и open-source-проектах, удаляет дубли, сохраняет китайский оригинал, переводит значимые фрагменты, извлекает функции/цены/аудиторию, оценивает спрос и лёгкость адаптации, сопоставляет находки с вашими проектами и показывает результаты в виде карточек, графиков и еженедельного HTML-дайджеста.
+
+**Стек:** Cloudflare Workers (Hono) + D1 (SQLite) + R2 + Cron Triggers + SVG-графики на сервере. Интерфейс — русский, источники — китайские (оригинал сохраняется всегда).
+
+> Система обнаруживает продуктовые сигналы и идеи для самостоятельной или лицензированной реализации. Она **не** копирует код, дизайн, тексты, изображения и товарные знаки. Подробные ограничения — в [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
+
+## Быстрый старт (локально)
+
+Требования: Node.js 20+, npm.
+
+```bash
+npm install                 # зависимости (wrangler, typescript, vitest)
+npm run db:migrate          # применить миграции к локальной D1
+npm run db:seed             # сгенерировать и загрузить тестовые данные (45 продуктов)
+npm run dev                 # http://0.0.0.0:8787
+```
+
+Если wrangler не авторизован (offline/CI) и `dev` падает на remote-прокси биндинга AI, запустите в локальном режиме без remote-биндингов:
+
+```bash
+npm run dev -- --local      # LLM при этом используйте через openai_compatible или none
+```
+
+Если нужно начать с чистой базы:
+
+```bash
+npm run db:reset            # drop → migrate → seed
+```
+
+### Переменные окружения
+
+Локально — файл `.dev.vars` (см. [.dev.vars.example](.dev.vars.example)); в проде — `wrangler secret put <ИМЯ>`. Также см. [.env.example](.env.example) для окружения вне Workers.
+
+| Переменная | Назначение |
+|---|---|
+| `ADMIN_PASSWORD` | Пароль панели. Не задан — панель открыта (только разработка!). |
+| `AUTH_SECRET` | Секрет подписи cookie-сессий (HMAC-SHA256). |
+| `LLM_PROVIDER` | `workers_ai` \| `openai_compatible` \| `none` |
+| `LLM_MODEL` | Модель: `@cf/moonshotai/kimi-k2-instruct` и т.п. |
+| `LLM_BASE_URL`, `LLM_API_KEY` | Для `openai_compatible`. |
+| `GITHUB_TOKEN` | Опционально: повышает лимиты GitHub Search API. |
+
+Без LLM (`none` или недоступный API) система работает: карточки создаются эвристически и помечаются `manual_review` для ручной проверки.
+
+### Проверка
+
+```bash
+npm run typecheck           # tsc --noEmit
+npm test                    # vitest: дедуп, скоринг, обработка ошибок (66 тестов)
+node scripts/validate-seed.mjs   # сверка колонок/значений в db/seed.sql
+```
+
+## Основные разделы панели
+
+| Путь | Содержимое |
+|---|---|
+| `/` | Дашборд: KPI, новые продукты, топ-идеи, состояние очереди и источников |
+| `/products` | Список с фильтрами и сортировкой |
+| `/products/:id` | Карточка: оригинал, перевод, оценки, evidence, совпадения, источники |
+| `/insights` | Инфографика: пузырьковая диаграмма и др., экспорт SVG/PNG |
+| `/projects` | Проекты пользователя и добавление новых |
+| `/sources` | Источники: добавление, пауза, ошибки |
+| `/reports` | Еженедельные дайджесты (просмотр/скачивание) |
+| `/jobs` | Очередь задач и журнал ошибок |
+| `/admin/url` | Ручное добавление URL |
+| `/export/products.json` `/export/products.csv` `/export/products.md` | Экспорт данных |
+
+Полный список HTTP-маршрутов — в [docs/API.md](docs/API.md).
+
+## Команды npm
+
+| Команда | Что делает |
+|---|---|
+| `npm run dev` | Локальный dev-сервер (`wrangler dev`, 0.0.0.0:8787) |
+| `npm run deploy` | Деплой в Cloudflare (`wrangler deploy`) |
+| `npm run typecheck` | Проверка типов |
+| `npm test` | Тесты |
+| `npm run db:migrate` | Применить миграции к локальной D1 |
+| `npm run db:seed` | Сгенерировать + загрузить тестовые данные |
+| `npm run db:reset` | Сброс базы и пересоздание с тестовыми данными |
+| `npm run gen:seed` | Только перегенерировать `db/seed.sql` |
+
+## Расписание (Cron Triggers)
+
+- `0 3 * * *` — ежедневный сбор: сбор источников → дедуп → очередь перевода/анализа.
+- `0 4 * * 1` — еженедельно: пересчёт оценок, сопоставление с проектами, генерация дайджеста.
+- `0 4 1 * *` — ежемесячно: отчёт по динамике категорий (скользящие 30 дней против предыдущих 30).
+
+Локальный запуск cron вручную: `curl -X POST http://127.0.0.1:8787/cdn-cgi/local/scheduled`.
+
+## Деплой на Cloudflare
+
+```bash
+wrangler d1 create chinese-idea-scrap        # database_id → wrangler.jsonc
+wrangler r2 bucket create chinese-idea-scrap-raw
+wrangler d1 migrations apply DB --remote      # схема в продакшене
+wrangler secret put ADMIN_PASSWORD            # пароль панели
+wrangler secret put AUTH_SECRET               # openssl rand -hex 32
+wrangler secret put GITHUB_TOKEN              # опционально: лимиты GitHub API
+npm run deploy
+```
+
+### Переменные на Cloudflare
+
+Задаются в Dashboard: **Workers & Pages → ваш воркер → Settings → Variables and Secrets** (или `wrangler secret put <ИМЯ>`). Не-секреты уже зашиты в `wrangler.jsonc` (`vars`).
+
+| Переменная | Тип | Значение | Обязательна |
+|---|---|---|---|
+| `ADMIN_PASSWORD` | secret | пароль входа в панель | **да** (иначе панель открыта всем) |
+| `AUTH_SECRET` | secret | случайная строка ≥32 символов (`openssl rand -hex 32`) | **да** |
+| `LLM_PROVIDER` | var (в конфиге) | `workers_ai` (или `openai_compatible` / `none`) | нет — уже в `wrangler.jsonc` |
+| `LLM_MODEL` | var (в конфиге) | `@cf/moonshotai/kimi-k2-instruct` | нет — уже в `wrangler.jsonc` |
+| `LLM_BASE_URL` | secret | URL внешнего API — только при `LLM_PROVIDER=openai_compatible` | при внешней LLM |
+| `LLM_API_KEY` | secret | ключ внешнего API — только при `LLM_PROVIDER=openai_compatible` | при внешней LLM |
+| `GITHUB_TOKEN` | secret | `ghp_…` / fine-grained token; снимает HTTP 403 лимитов поиска | рекомендуется |
+
+Тестовые данные в прод не загружаются: `db/seed.sql` применяется только к локальной базе (или явно через `wrangler d1 execute DB --remote --file db/seed.sql`).
+
+## Структура проекта
+
+```
+migrations/0001_init.sql   — схема D1 (14 таблиц + настройки скоринга)
+src/index.tsx              — Hono-роутер + cron-обработчик
+src/pipeline/              — сбор, нормализация/дедуп, извлечение, LLM, скоринг, сопоставление
+src/queue/                 — очередь задач (enqueue/claim/retry) и её исполнитель
+src/ui/                    — серверный JSX: layout, страницы, SVG-графики
+src/report/weekly.ts       — еженедельный HTML-дайджест
+src/export/exporters.ts    — JSON/CSV/Markdown
+src/auth.ts                — cookie-сессии на HMAC
+src/http/fetchSafe.ts      — SSRF-защита, таймауты, лимит размера
+public/static/             — стили и клиентский экспорт SVG/PNG
+scripts/generate-seed.mjs  — генератор тестовых данных
+test/                      — vitest: дедуп, скоринг, ошибки
+docs/                      — API, схемы LLM, адаптеры, ограничения, пример отчёта
+```
+
+## Документация
+
+- [docs/API.md](docs/API.md) — HTTP API панели.
+- [docs/LLM-SCHEMAS.md](docs/LLM-SCHEMAS.md) — JSON-схемы ответов LLM.
+- [docs/ADAPTERS.md](docs/ADAPTERS.md) — инструкция по добавлению нового адаптера источника.
+- [docs/SOURCES.md](docs/SOURCES.md) — реестр источников: площадки, сигналы спроса, цифровые продукты, статусы и ToS-заметки.
+- [docs/LIMITATIONS.md](docs/LIMITATIONS.md) — ограничения, юридические правила и известные проблемы.
+- [docs/example-weekly-report.html](docs/example-weekly-report.html) — пример еженедельного отчёта.

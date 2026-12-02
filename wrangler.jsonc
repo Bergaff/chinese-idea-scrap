@@ -1,0 +1,52 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "chinese-idea-scrap",
+  "main": "src/index.tsx",
+  "compatibility_date": "2025-10-01",
+  "workers_dev": true,
+
+  // База данных D1 (SQLite). При деплое создать: wrangler d1 create chinese-idea-scrap
+  // и подставить database_id.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "chinese-idea-scrap",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+
+  // Объектное хранилище для исходного HTML/скриншотов (S3-совместимое).
+  // При деплое создать: wrangler r2 bucket create chinese-idea-scrap-raw
+  "r2_buckets": [
+    {
+      "binding": "STORAGE",
+      "bucket_name": "chinese-idea-scrap-raw"
+    }
+  ],
+
+  // LLM-слой: Cloudflare Workers AI. Модель и провайдер настраиваются переменными.
+  // Небезопасные значения по умолчанию; секреты (ADMIN_PASSWORD, AUTH_SECRET,
+  // LLM_API_KEY, GITHUB_TOKEN) задаются через `wrangler secret put`.
+  "vars": {
+    "LLM_PROVIDER": "workers_ai",
+    "LLM_MODEL": "@cf/moonshotai/kimi-k2-instruct"
+  },
+  "ai": {
+    "binding": "AI"
+  },
+
+  // Расписание: ежедневный сбор в 03:00 UTC, еженедельная обработка/отчёт в понедельник 04:00 UTC.
+  "triggers": {
+    "crons": ["0 3 * * *", "0 4 * * 1", "0 4 1 * *"]
+  },
+
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "none"
+  },
+
+  "observability": {
+    "enabled": true
+  }
+}

@@ -1,0 +1,27 @@
+# Скопируйте в .dev.vars для локальной разработки (не коммитится).
+# Секреты в продакшене задаются через `wrangler secret put <ИМЯ>`.
+
+# Пароль панели. Если пусто/не задано — панель открыта (только для разработки!).
+ADMIN_PASSWORD=demo
+
+# Секрет для подписи cookie-сессий (любая случайная строка).
+AUTH_SECRET=change-me-to-a-long-random-string
+
+# LLM-провайдер: workers_ai | openai_compatible | none
+# workers_ai — встроенный биндинг AI (см. wrangler.jsonc)
+# openai_compatible — любой совместимый API (LLM_BASE_URL + LLM_API_KEY + LLM_MODEL)
+# none — работа без LLM: эвристическая обработка, карточки помечаются manual_review
+LLM_PROVIDER=workers_ai
+
+# Модель Workers AI (рекомендуются модели, сильные в китайском):
+# @cf/moonshotai/kimi-k2-instruct | @cf/qwen/qwen2.5-coder-32b-instruct |
+# @cf/meta/llama-3.3-70b-instruct-fp8-fast
+LLM_MODEL=@cf/moonshotai/kimi-k2-instruct
+
+# Для LLM_PROVIDER=openai_compatible:
+# LLM_BASE_URL=https://api.example.com/v1
+# LLM_API_KEY=sk-...
+# LLM_MODEL=qwen2.5-72b-instruct
+
+# Опциональный токен GitHub API (повышает лимиты поиска репозиториев).
+# GITHUB_TOKEN=
