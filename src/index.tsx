@@ -64,6 +64,12 @@ app.use("*", async (c, next) => {
   await next();
 });
 
+/** Глобальная пауза автосбора: новые идеи не приходят, пока включена. */
+async function isCollectionPaused(db: D1Database): Promise<boolean> {
+  const row = await db.prepare("SELECT value FROM settings WHERE key='collection_paused'").first<{ value: string }>();
+  return row?.value === "1";
+}
+
 // ---------- Auth ----------
 app.use("*", async (c, next) => {
   const path = c.req.path;
@@ -371,9 +377,20 @@ app.get("/sources", async (c) => {
   return c.render(
     <SourcesPage
       sources={rows.map((r) => r as never)}
+      collectionPaused={await isCollectionPaused(c.env.DB)}
       authWarning={warn(c)}
     />
   );
+});
+
+app.post("/admin/collection/toggle", async (c) => {
+  const paused = await isCollectionPaused(c.env.DB);
+  await c.env.DB.prepare(
+    "INSERT INTO settings (key, value) VALUES ('collection_paused', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+  )
+    .bind(paused ? "0" : "1")
+    .run();
+  return c.redirect("/sources");
 });
 
 app.post("/sources", async (c) => {
@@ -743,22 +760,27 @@ async function scheduledCron(env: Env, cron: string): Promise<void> {
   } else if (cron === "0 3 * * *") {
     // Ежедневный сбор (одно окно раз в сутки): все daily-источники + weekly-источники,
     // у которых прошла неделя с последнего успешного сбора.
-    const sources = (
-      await env.DB.prepare("SELECT id, crawl_frequency, last_success_at FROM sources WHERE status='active'").all<{
-        id: number;
-        crawl_frequency: string;
-        last_success_at: string | null;
-      }>()
-    ).results ?? [];
-    const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 19).replace("T", " ");
-    const due = sources.filter(
-      (s) => s.crawl_frequency === "daily" || (s.crawl_frequency === "weekly" && (!s.last_success_at || s.last_success_at < weekAgo))
-    );
-    await enqueueMany(
-      env,
-      due.map((s) => ({ type: "collect_source" as const, payload: { source_id: s.id } }))
-    );
-    // Повтор обработки зависших записей.
+    if (await isCollectionPaused(env.DB)) {
+      // Кнопка «Приостановить приём новых идей»: сбор не ставим, долечку — ставим.
+      await logError(env, "Автосбор приостановлен (кнопка на /sources) — новые идеи сегодня не собирались", { level: "info" });
+    } else {
+      const sources = (
+        await env.DB.prepare("SELECT id, crawl_frequency, last_success_at FROM sources WHERE status='active'").all<{
+          id: number;
+          crawl_frequency: string;
+          last_success_at: string | null;
+        }>()
+      ).results ?? [];
+      const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 19).replace("T", " ");
+      const due = sources.filter(
+        (s) => s.crawl_frequency === "daily" || (s.crawl_frequency === "weekly" && (!s.last_success_at || s.last_success_at < weekAgo))
+      );
+      await enqueueMany(
+        env,
+        due.map((s) => ({ type: "collect_source" as const, payload: { source_id: s.id } }))
+      );
+    }
+    // Повтор обработки зависших записей (идёт и на паузе — это не новые идеи).
     const stale = (await env.DB.prepare("SELECT id FROM raw_items WHERE processing_status IN ('new','failed') AND is_duplicate=0 LIMIT 20").all<{ id: number }>()).results ?? [];
     await enqueueMany(env, stale.map((s) => ({ type: "process_item" as const, payload: { item_id: s.id } })));
   }

@@ -78,10 +78,29 @@ export interface SourceView {
   last_error_message: string | null;
 }
 
-export const SourcesPage: FC<{ sources: SourceView[]; authWarning?: boolean }> = ({ sources, authWarning }) => (
+export const SourcesPage: FC<{ sources: SourceView[]; collectionPaused?: boolean; authWarning?: boolean }> = ({
+  sources,
+  collectionPaused,
+  authWarning,
+}) => (
   <Layout title="Источники" active="sources" authWarning={authWarning}>
     <h1>Источники данных</h1>
-    <p class="muted">Состояние адаптера: active / paused / error / requires_auth. Ошибка одного источника не останавливает остальные.</p>
+    <div class="toolbar card">
+      <form method="post" action="/admin/collection/toggle" class="inline">
+        <button class={collectionPaused ? "btn primary" : "btn"}>
+          {collectionPaused ? "▶ Возобновить приём новых идей" : "⏸ Приостановить приём новых идей"}
+        </button>
+      </form>
+      {collectionPaused ? (
+        <span class="badge bad">автосбор остановлен — новые идеи не поступают</span>
+      ) : (
+        <span class="badge ok">автосбор идёт по расписанию</span>
+      )}
+    </div>
+    <p class="muted">
+      Пауза выше останавливает только прибытие новых идей (ночной сбор); обработка уже собранного продолжается.
+      Состояние адаптера: active / paused / error / requires_auth. Ошибка одного источника не останавливает остальные.
+    </p>
     <div class="card table-wrap">
       <table>
         <tr><th>Источник</th><th>Тип</th><th>Адаптер</th><th>Статус</th><th>Расписание</th><th>Успех</th><th>Ошибка</th><th>Действия</th></tr>
